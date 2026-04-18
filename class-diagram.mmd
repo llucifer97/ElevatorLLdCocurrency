@@ -1,0 +1,332 @@
+classDiagram
+    direction TB
+
+    %% ──────────────────────────────────────
+    %% ENUMS
+    %% ──────────────────────────────────────
+    class Direction {
+        <<enumeration>>
+        UP
+        DOWN
+        NONE
+    }
+
+    class ElevatorState {
+        <<enumeration>>
+        IDLE
+        MOVING_UP
+        MOVING_DOWN
+        STOPPED
+        MAINTENANCE
+        OUT_OF_SERVICE
+    }
+
+    class DoorState {
+        <<enumeration>>
+        CLOSED
+        OPENING
+        OPEN
+        CLOSING
+    }
+
+    %% ──────────────────────────────────────
+    %% MODEL / VALUE OBJECTS
+    %% ──────────────────────────────────────
+    class HallCall {
+        -int floor
+        -Direction direction
+        -long timestampMs
+        +getFloor() int
+        +getDirection() Direction
+        +getTimestampMs() long
+    }
+
+    class CabinCall {
+        -int destinationFloor
+        -long timestampMs
+        +getDestinationFloor() int
+        +getTimestampMs() long
+    }
+
+    class ElevatorConfig {
+        -int totalFloors
+        -int maxPassengers
+        -double maxWeight
+        -long dwellTimeMs
+        -long floorTravelTimeMs
+        -long doorTransitionTimeMs
+        +builder()$ Builder
+    }
+
+    class ElevatorConfig_Builder {
+        <<Builder>>
+        +totalFloors(int) Builder
+        +maxPassengers(int) Builder
+        +maxWeight(double) Builder
+        +dwellTimeMs(long) Builder
+        +floorTravelTimeMs(long) Builder
+        +doorTransitionTimeMs(long) Builder
+        +build() ElevatorConfig
+    }
+
+    class ElevatorSnapshot {
+        -String elevatorId
+        -int currentFloor
+        -Direction direction
+        -ElevatorState state
+        -DoorState doorState
+        -int passengerCount
+        -double currentWeight
+        -Set~Integer~ pendingStops
+        +getElevatorId() String
+        +getCurrentFloor() int
+        +getDirection() Direction
+        +getState() ElevatorState
+        +getDoorState() DoorState
+        +getPassengerCount() int
+        +getPendingStops() Set~Integer~
+    }
+
+    %% ──────────────────────────────────────
+    %% EVENTS (observability)
+    %% ──────────────────────────────────────
+    class ElevatorEvent {
+        <<interface>>
+        +getTimestampMs() long
+    }
+
+    class StateChangeEvent {
+        -String elevatorId
+        -ElevatorState from
+        -ElevatorState to
+        -long timestampMs
+    }
+
+    class DoorEvent {
+        -String elevatorId
+        -DoorState from
+        -DoorState to
+        -int floor
+        -long timestampMs
+    }
+
+    class FloorArrivalEvent {
+        -String elevatorId
+        -int floor
+        -Direction direction
+        -long timestampMs
+    }
+
+    class DispatchEvent {
+        -HallCall call
+        -String assignedElevatorId
+        -long timestampMs
+    }
+
+    class EmergencyEvent {
+        -String elevatorId
+        -String reason
+        -long timestampMs
+    }
+
+    class CapacityEvent {
+        -String elevatorId
+        -boolean overloaded
+        -long timestampMs
+    }
+
+    class EventBus {
+        -List~Consumer~ listeners
+        +subscribe(Consumer~ElevatorEvent~) void
+        +unsubscribe(Consumer~ElevatorEvent~) void
+        +publish(ElevatorEvent) void
+    }
+
+    %% ──────────────────────────────────────
+    %% STRATEGY INTERFACES + IMPLEMENTATIONS
+    %% ──────────────────────────────────────
+    class ElevatorSchedulingStrategy {
+        <<interface>>
+        +nextStop(ElevatorSnapshot, NavigableSet~Integer~) OptionalInt
+    }
+
+    class FcfsSchedulingStrategy {
+        +nextStop(ElevatorSnapshot, NavigableSet~Integer~) OptionalInt
+    }
+
+    class LookSchedulingStrategy {
+        +nextStop(ElevatorSnapshot, NavigableSet~Integer~) OptionalInt
+    }
+
+    class DispatchStrategy {
+        <<interface>>
+        +selectElevator(HallCall, List~ElevatorSnapshot~) String
+    }
+
+    class NearestCarDispatchStrategy {
+        +selectElevator(HallCall, List~ElevatorSnapshot~) String
+        -score(ElevatorSnapshot, HallCall) int
+        -isHeadingToward(ElevatorSnapshot, HallCall) boolean
+    }
+
+    class LeastLoadedDispatchStrategy {
+        +selectElevator(HallCall, List~ElevatorSnapshot~) String
+    }
+
+    class ZoningDispatchStrategy {
+        -Map~String, int[]~ zones
+        -DispatchStrategy fallback
+        +selectElevator(HallCall, List~ElevatorSnapshot~) String
+    }
+
+    %% ──────────────────────────────────────
+    %% CORE ENGINE
+    %% ──────────────────────────────────────
+    class Clock {
+        <<interface>>
+        +currentTimeMillis() long
+        +sleep(long) void
+    }
+
+    class SystemClock {
+        +currentTimeMillis() long
+        +sleep(long) void
+    }
+
+    class DoorController {
+        -String elevatorId
+        -ElevatorConfig config
+        -Clock clock
+        -EventBus eventBus
+        -ReentrantLock lock
+        -AtomicBoolean obstructed
+        -DoorState state
+        -int currentFloor
+        +getState() DoorState
+        +setCurrentFloor(int) void
+        +openAndClose() void
+        +obstructionDetected() void
+        +obstructionCleared() void
+    }
+
+    class Elevator {
+        <<Runnable>>
+        -String id
+        -ElevatorConfig config
+        -Clock clock
+        -EventBus eventBus
+        -DoorController doorController
+        -ElevatorSchedulingStrategy schedulingStrategy
+        -ElevatorState state
+        -int currentFloor
+        -Direction direction
+        -AtomicInteger passengerCount
+        -ConcurrentSkipListSet~Integer~ pendingStops
+        -ReentrantLock runLock
+        -Condition newRequest
+        +getId() String
+        +getState() ElevatorState
+        +getCurrentFloor() int
+        +snapshot() ElevatorSnapshot
+        +addCabinCall(CabinCall) boolean
+        +addHallCall(HallCall) void
+        +emergencyStop() void
+        +setMaintenance(boolean) void
+        +boardPassengers(int) void
+        +alightPassengers(int) void
+        +run() void
+    }
+
+    class Dispatcher {
+        -Map~String, Elevator~ elevatorMap
+        -List~Elevator~ elevators
+        -DispatchStrategy strategy
+        -EventBus eventBus
+        -Clock clock
+        +dispatch(HallCall) void
+    }
+
+    class ElevatorSystem {
+        <<AutoCloseable>>
+        -List~Elevator~ elevators
+        -Map~String, Elevator~ elevatorMap
+        -Dispatcher dispatcher
+        -EventBus eventBus
+        -Clock clock
+        -ExecutorService threadPool
+        +start() void
+        +requestElevator(int, Direction) void
+        +requestFloor(String, int) boolean
+        +emergencyStop(String) void
+        +setMaintenance(String, boolean) void
+        +getElevatorStatus(String) ElevatorSnapshot
+        +getAllElevatorStatuses() List~ElevatorSnapshot~
+        +addListener(Consumer~ElevatorEvent~) void
+        +close() void
+    }
+
+    %% ──────────────────────────────────────
+    %% RELATIONSHIPS
+    %% ──────────────────────────────────────
+
+    %% Builder
+    ElevatorConfig_Builder --> ElevatorConfig : builds
+
+    %% Event hierarchy
+    ElevatorEvent <|.. StateChangeEvent
+    ElevatorEvent <|.. DoorEvent
+    ElevatorEvent <|.. FloorArrivalEvent
+    ElevatorEvent <|.. DispatchEvent
+    ElevatorEvent <|.. EmergencyEvent
+    ElevatorEvent <|.. CapacityEvent
+
+    %% Strategy implementations
+    ElevatorSchedulingStrategy <|.. FcfsSchedulingStrategy
+    ElevatorSchedulingStrategy <|.. LookSchedulingStrategy
+    DispatchStrategy <|.. NearestCarDispatchStrategy
+    DispatchStrategy <|.. LeastLoadedDispatchStrategy
+    DispatchStrategy <|.. ZoningDispatchStrategy
+
+    %% Clock
+    Clock <|.. SystemClock
+
+    %% Zoning fallback
+    ZoningDispatchStrategy --> NearestCarDispatchStrategy : fallback
+
+    %% Composition / Dependencies
+    ElevatorSystem *-- "1..*" Elevator : manages
+    ElevatorSystem *-- "1" Dispatcher : owns
+    ElevatorSystem *-- "1" EventBus : owns
+    ElevatorSystem --> Clock : uses
+    ElevatorSystem --> ElevatorSchedulingStrategy : injects
+    ElevatorSystem --> DispatchStrategy : injects
+
+    Dispatcher --> "1..*" Elevator : routes to
+    Dispatcher --> DispatchStrategy : delegates to
+    Dispatcher --> EventBus : publishes
+    Dispatcher --> Clock : uses
+
+    Elevator *-- "1" DoorController : owns
+    Elevator --> ElevatorSchedulingStrategy : delegates to
+    Elevator --> EventBus : publishes
+    Elevator --> Clock : uses
+    Elevator --> ElevatorConfig : configured by
+    Elevator ..> ElevatorSnapshot : creates
+    Elevator ..> HallCall : accepts
+    Elevator ..> CabinCall : accepts
+
+    DoorController --> ElevatorConfig : configured by
+    DoorController --> Clock : uses
+    DoorController --> EventBus : publishes
+
+    EventBus o-- "0..*" ElevatorEvent : publishes
+
+    %% Model references
+    ElevatorSnapshot --> Direction
+    ElevatorSnapshot --> ElevatorState
+    ElevatorSnapshot --> DoorState
+    HallCall --> Direction
+    DispatchEvent --> HallCall
+    StateChangeEvent --> ElevatorState
+    DoorEvent --> DoorState
+    FloorArrivalEvent --> Direction
